@@ -393,6 +393,9 @@
 (add-to-list 'customize-package-emacs-version-alist
              '(so-long ("1.0" . "27.1")))
 
+(set (defvar so-long--latest-version)
+     "1.0") ;; Keep this up to date in the code.
+
 (declare-function longlines-mode "longlines")
 (defvar longlines-mode)
 
@@ -1694,6 +1697,43 @@ or call the function `global-so-long-mode'.")
   "Handler for `unload-feature'."
   (global-so-long-mode 0)
   nil)
+
+;; Live upgrades, for when a newer version is loaded over an older one.
+;;
+;; If `so-long-version' was already bound then that tells us which version
+;; we should upgrade from.  If `so-long-version' is unbound then we are most
+;; likely *not* loading a new version over the top of an older one; however
+;; it's possible that we're loading over a version which did not define
+;; `so-long-version'.
+;;
+;; Prior to version 1.0 `so-long-version' was not defined at all, so we
+;; establish that case by testing for the presence of a function which was
+;; removed in 1.0: `so-long-make-buffer-read-only' covers versions 0.6.5 -
+;; 0.7.6, which should deal with the vast majority of cases in practice.
+(defvar so-long-version (if (fboundp 'so-long-make-buffer-read-only)
+                            "0.7.6"
+                          so-long--latest-version)
+  "The loaded version of so-long.el.")
+
+(when (version< so-long-version so-long--latest-version)
+  ;; Perform each update in sequence, as necessary.
+  ;; Update from 0.7.6:
+  (when (version<= so-long-version "0.7.6")
+    (remove-hook 'change-major-mode-hook 'so-long-change-major-mode)
+    (when (ad-find-advice 'hack-local-variables 'after 'so-long--file-local-mode)
+      (ad-remove-advice 'hack-local-variables 'after 'so-long--file-local-mode)
+      (ad-activate 'hack-local-variables))
+    (when (ad-find-advice 'set-auto-mode 'around 'so-long--set-auto-mode)
+      (ad-remove-advice 'set-auto-mode 'around 'so-long--set-auto-mode)
+      (ad-activate 'set-auto-mode))
+    (defvar so-long-mode-enabled)
+    (when so-long-mode-enabled
+      (unless global-so-long-mode
+        (global-so-long-mode 1))))
+  ;; Update from 1.0:
+  ;; (when (version<= so-long-version "1.0") ...)
+  ;; All updates completed.
+  (setq so-long-version so-long--latest-version))
 
 (provide 'so-long)
 
