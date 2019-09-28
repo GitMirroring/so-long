@@ -162,6 +162,21 @@
 ;; this option can also be configured to inhibit so-long entirely in this
 ;; scenario, or to not treat a file-local mode as a special case at all.
 
+;; * Buffers which are not displayed in a window
+;; ---------------------------------------------
+;; When a file with long lines is visited and the buffer is not displayed right
+;; away, it may be that it is not intended to be displayed at all, and that it
+;; has instead been visited for behind-the-scenes processing by some library.
+;; Invisible buffers do not typically not cause performance issues, and it might
+;; be surprising to the other library if such a buffer were manipulated by
+;; `so-long'; so in these situations the `so-long-invisible-buffer-function'
+;; value is called instead.  By default this arranges for `so-long' to be
+;; invoked on the buffer if and when it is displayed, but not otherwise.  This
+;; is actually the normal way for `so-long' to be called -- even when a visited
+;; file is displayed "right away", it is normal for the buffer to be invisible
+;; when `global-so-long-mode' processes it, and the gap between "arranging to
+;; call" and "calling" `so-long' is simply extremely brief.
+
 ;; * Inhibiting and disabling minor modes
 ;; --------------------------------------
 ;; Certain minor modes cause significant performance issues in the presence of
@@ -345,6 +360,7 @@
 ;;       - New user option `so-long-variable-overrides'.
 ;;       - New user option `so-long-skip-leading-comments'.
 ;;       - New user option `so-long-file-local-mode-function'.
+;;       - New user option `so-long-invisible-buffer-function'.
 ;;       - New user option `so-long-predicate'.
 ;;       - New variable and function `so-long-function'.
 ;;       - New variable and function `so-long-revert-function'.
@@ -487,6 +503,34 @@ files would prevent Emacs from handling them correctly."
   ;; Use 'symbol', as 'function' may be unknown => mismatch.
   :type '(choice (repeat :tag "Specified modes" symbol)
                  (const :tag "All modes" t))
+  :package-version '(so-long . "1.0")
+  :group 'so-long)
+
+(defcustom so-long-invisible-buffer-function #'so-long-deferred
+  "Function called in place of `so-long' when the buffer is not displayed.
+
+Generally, performance issues associated with long lines are mitigated if the
+buffer is not displayed in any window, and invisible buffers might be expected
+to remain in their original state for any associated behind-the-scenes
+processing.
+
+The default value `so-long-deferred' prevents `global-so-long-mode' from
+triggering `so-long' for any given buffer until such time as the buffer is
+displayed in a window.
+
+(Note that buffers are normally invisible at this point -- when `find-file' is
+used, the buffer is not displayed in a window until after `global-so-long-mode'
+has seen it.)
+
+A value of nil is equivalent to a value of `so-long', and means that `so-long'
+will be called directly if the buffer is invisible.  With this setting it might
+be problematic for `so-long-variable-overrides' to enable `buffer-read-only',
+or for `so-long-action' to be set to `so-long-mode'.  This is because a buffer
+may not be intended to be displayed at all, and the mentioned options might
+interfere with some intended behind-the-scenes processing."
+  :type '(radio (const so-long-deferred)
+                (const :tag "nil: Call so-long as normal" nil)
+                (function :tag "Custom function"))
   :package-version '(so-long . "1.0")
   :group 'so-long)
 
@@ -1489,7 +1533,17 @@ major mode is a member (or derivative of a member) of `so-long-target-modes'.
        (or (eq so-long-target-modes t)
            (apply #'derived-mode-p so-long-target-modes))
        (setq so-long-detected-p (funcall so-long-predicate))
-       (so-long)))
+       ;; `so-long' should be called; but only if and when the buffer is
+       ;; displayed in a window.  Long lines in invisible buffers are generally
+       ;; not problematic, whereas it might cause problems if an invisible
+       ;; buffer being used for behind-the-scenes processing is manipulated
+       ;; unexpectedly.  The default `so-long-invisible-buffer-function' value
+       ;; is `so-long-deferred', which arranges to call `so-long' as soon as
+       ;; the buffer is displayed.
+       (if (or (get-buffer-window (current-buffer) t)
+               (not so-long-invisible-buffer-function))
+           (so-long)
+         (funcall so-long-invisible-buffer-function))))
 
 (defun so-long--hack-one-local-variable (orig-fun var val)
   ;; Advice, enabled with:
@@ -1603,6 +1657,31 @@ invoked."
 ;; Duplicate the `so-long-revert' documentation for the menu item.
 (put 'so-long-menu-item-revert 'function-documentation
      (documentation 'so-long-revert t))
+
+(defvar so-long-deferred-buffers nil
+  "List of buffers processed by `so-long-deferred'.")
+
+(defun so-long-deferred ()
+  "Arrange for `so-long' to trigger if the current buffer is ever displayed."
+  (push (current-buffer) so-long-deferred-buffers)
+  (add-hook 'window-configuration-change-hook
+            #'so-long--check-deferred-buffers))
+
+(defun so-long--check-deferred-buffers ()
+  "Trigger `so-long' for any visible buffers in `so-long-deferred-buffers'.
+
+Used in the global `window-configuration-change-hook'."
+  (dolist (buf (copy-sequence so-long-deferred-buffers))
+    (if (buffer-live-p buf)
+        ;; Check selected frame only; see `window-configuration-change-hook'.
+        (when (get-buffer-window buf)
+          (setq so-long-deferred-buffers (delq buf so-long-deferred-buffers))
+          (with-current-buffer buf
+            (so-long)))
+      (setq so-long-deferred-buffers (delq buf so-long-deferred-buffers))))
+  (unless so-long-deferred-buffers
+    (remove-hook 'window-configuration-change-hook
+                 #'so-long--check-deferred-buffers)))
 
 ;;;###autoload
 (defun so-long-enable ()
