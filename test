@@ -42,7 +42,7 @@ else
     # Locate distinct emacs-??.? style executables.
     locate_regexp='/\(bin\|src\)/emacs-[0-9]\+.[0-9]\+\(.[0-9]\+\)\?$'
     declare -A emacs_paths
-    for version in $(locate --regexp "${locate_regexp}"); do
+    for version in $(locate --existing --regexp "${locate_regexp}"); do
         path=$(emacs_file_truename "${version}")
         emacs_paths["${path}"]=$(basename "${version}")
     done
